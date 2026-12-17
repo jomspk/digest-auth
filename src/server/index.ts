@@ -38,6 +38,8 @@ response = KD(H(A1) : nonce : nc : cnonce : qop : H(A2))
  */
 app.get("/", (req, res) => {
     const authHeader = req.headers.authorization;
+    console.log(req.body);
+    console.log(authHeader);
     try {
         if (!authHeader || !authHeader.startsWith("Digest ")) {
             throw new Error("Unauthorized");
@@ -45,7 +47,23 @@ app.get("/", (req, res) => {
         return res.status(200).sendFile(path.join(import.meta.dirname, "views", "success.html"));
     } catch (error) {
         return res.status(401).set({
-            "WWW-Authenticate": 'Digest realm="http://localhost:8000/", nonce="1234567890", algorithm=SHA-256, qop="auth, auth-int"'
+            "WWW-Authenticate": 'Digest realm="http://localhost:8000/", nonce="1234567890", algorithm=SHA-256, qop="auth-int"'
+        }).json({error: "Unauthorized"})
+    }
+})
+
+app.post("/post", (req, res) => {
+    const authHeader = req.headers.authorization;
+    console.log(authHeader);
+    console.log(req.body);
+    try {
+        if (!authHeader || !authHeader.startsWith("Digest ")) {
+            throw new Error("Unauthorized");
+        }
+        return res.status(200).sendFile(path.join(import.meta.dirname, "views", "success.html"));
+    } catch (error) {
+        return res.status(401).set({
+            "WWW-Authenticate": 'Digest realm="http://localhost:8000/", nonce="1234567890", algorithm=SHA-256, qop="auth-int"'
         }).json({error: "Unauthorized"})
     }
 })
