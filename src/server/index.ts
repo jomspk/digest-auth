@@ -8,6 +8,7 @@ const PORT = 8000;
 const REALM = "http://localhost:8000/";
 const USERNAME = "admin";
 const PASSWORD = "password";
+const NONCE_LIFE = 1000 * 30; // 30秒
 
 // RFC7616 3.3節
 /* 
@@ -41,16 +42,27 @@ KDは、データに秘密の値をくっつけてハッシュ化したもの
 response = KD(H(A1) : nonce : nc : cnonce : qop : H(A2))
          = H(H(A1) : nonce : nc : cnonce : qop : H(A2))
  */
+
+const nonceLife = {nonce: "", timestamp: 0};
+
+const verifyDigest = (data: Record<string, string>, method: string, requestUri: string): {response: string, rspauth: string} => {
+    const a1 = `${USERNAME}:${REALM}:${PASSWORD}`;
+    const a2 = `${method}:${requestUri}`;
+    const aa2 = `:${requestUri}`;
+    const h_a1 = crypto.createHash("sha256").update(a1).digest("hex");
+    const h_a2 = crypto.createHash("sha256").update(a2).digest("hex");
+    const h_aa2 = crypto.createHash("sha256").update(aa2).digest("hex");
+    const response = `${h_a1}:${data.nonce}:${data.nc}:${data.cnonce}:${data.qop}:${h_a2}`;
+    const h_response = crypto.createHash("sha256").update(response).digest("hex");
+    const rspauth = `${h_a1}:${data.nonce}:${data.nc}:${data.cnonce}:${data.qop}:${h_aa2}`;
+    const h_rspauth = crypto.createHash("sha256").update(rspauth).digest("hex");
+    return {response: h_response, rspauth: h_rspauth};
+}
+
 app.get("/", (req, res) => {
     const authHeader = req.headers.authorization;
     const method = req.method;
     const requestUri = req.originalUrl;
-    const requestUri_hoge = req.url;
-    console.log(requestUri_hoge);
-    console.log(requestUri);
-    console.log(method);
-    console.log(req.body);
-    console.log(req.headers);
     try {
         if (!authHeader) {
             throw new Error("Unauthorized");
@@ -59,40 +71,44 @@ app.get("/", (req, res) => {
         if (!data || type !== "Digest") {
             throw new Error("Unauthorized");
         }
-        const a1 = `${USERNAME}:${REALM}:${PASSWORD}`;
-        const a2 = `${method}:${requestUri}`;
-        const h_a1 = crypto.createHash("sha256").update(a1).digest("hex");
-        const h_a2 = crypto.createHash("sha256").update(a2).digest("hex");
-        const response = `${h_a1}:${data.nonce}:${data.nc}:${data.cnonce}:${data.qop}:${h_a2}`;
-        const h_response = crypto.createHash("sha256").update(response).digest("hex");
-        console.log("h_response:", h_response);
-        if (h_response !== data.response) {
+        if (Date.now() - nonceLife.timestamp > NONCE_LIFE) {
+            throw new Error("Nonce expired");
+        }
+        const {response, rspauth} = verifyDigest(data, method, requestUri);
+        if (data.response !== response) {
             throw new Error("Unauthorized");
         }
-        return res.status(200).sendFile(path.join(import.meta.dirname, "views", "success.html"));
+        res.status(200).set({
+            "Authentication-Info": `Digest realm="${REALM}", qop="auth", rspauth="${rspauth}", cnonce="${data.cnonce}", nc="${data.nc}"`
+        }).sendFile(path.join(import.meta.dirname, "views", "success.html"));
     } catch (error) {
+        const nonce = crypto.randomBytes(16).toString("hex");
+        nonceLife.nonce = nonce;
+        nonceLife.timestamp = Date.now();
+        if (error instanceof Error) {
+            if (error.message === "Nonce expired") {
+                return res.status(401).set({
+                    "WWW-Authenticate": `Digest realm="${REALM}", nonce="${nonce}", algorithm=SHA-256, qop="auth", stale=true`
+                }).json({error: "Unauthorized"})
+            }
+        }
         return res.status(401).set({
-            "WWW-Authenticate": `Digest realm="${REALM}", nonce="123456789", algorithm=SHA-256, qop="auth"`
-        }).json({error: "Unauthorized"})
+                "WWW-Authenticate": `Digest realm="${REALM}", nonce="${nonce}", algorithm=SHA-256, qop="auth"`
+            }).json({error: "Unauthorized"})
     }
 })
 // RFC7616 3.5節
-
-app.post("/post", (req, res) => {
-    const authHeader = req.headers.authorization;
-    console.log(authHeader);
-    console.log(req.body);
-    try {
-        if (!authHeader || !authHeader.startsWith("Digest ")) {
-            throw new Error("Unauthorized");
-        }
-        return res.status(200).sendFile(path.join(import.meta.dirname, "views", "success.html"));
-    } catch (error) {
-        return res.status(401).set({
-            "WWW-Authenticate": 'Digest realm="http://localhost:8000/", nonce="1234567890", algorithm=SHA-256, qop="auth-int"'
-        }).json({error: "Unauthorized"})
-    }
-})
+/*
+Authentication-Info: 使うのではあれば、以下に従って情報を入れる。 MAY
+nextnonce: これを入れると、クライアントは次のリクエストでこのnonceを使う MAY
+qop: クライアントによって、送信されたqopパラメータを使うべき SHOULD
+rspauth: authとauth-intでA2の計算が変わってくる。この計算ができるということはA1の計算ができることが保証される。 MUST
+authの場合
+A2 = (:request-uri)
+auth-intの場合
+A2=(:request-uri:H(entity-body))
+cnonce, nc: クライアントが送ってきた値を使う。MUST
+*/
 
 app.listen(PORT, () => {
     console.log(`localhost:${PORT}で受信しています`);
