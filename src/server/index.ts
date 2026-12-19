@@ -1,8 +1,13 @@
 import express from "express";
 import path from "path";
+import {parseAuthorizationHeader} from "http-auth-utils"
+import crypto from "crypto";
 
 const app = express();
 const PORT = 8000;
+const REALM = "http://localhost:8000/";
+const USERNAME = "admin";
+const PASSWORD = "password";
 
 // RFC7616 3.3節
 /* 
@@ -38,19 +43,40 @@ response = KD(H(A1) : nonce : nc : cnonce : qop : H(A2))
  */
 app.get("/", (req, res) => {
     const authHeader = req.headers.authorization;
+    const method = req.method;
+    const requestUri = req.originalUrl;
+    const requestUri_hoge = req.url;
+    console.log(requestUri_hoge);
+    console.log(requestUri);
+    console.log(method);
     console.log(req.body);
-    console.log(authHeader);
+    console.log(req.headers);
     try {
-        if (!authHeader || !authHeader.startsWith("Digest ")) {
+        if (!authHeader) {
+            throw new Error("Unauthorized");
+        }
+        const {type, data} = parseAuthorizationHeader(authHeader);
+        if (!data || type !== "Digest") {
+            throw new Error("Unauthorized");
+        }
+        const a1 = `${USERNAME}:${REALM}:${PASSWORD}`;
+        const a2 = `${method}:${requestUri}`;
+        const h_a1 = crypto.createHash("sha256").update(a1).digest("hex");
+        const h_a2 = crypto.createHash("sha256").update(a2).digest("hex");
+        const response = `${h_a1}:${data.nonce}:${data.nc}:${data.cnonce}:${data.qop}:${h_a2}`;
+        const h_response = crypto.createHash("sha256").update(response).digest("hex");
+        console.log("h_response:", h_response);
+        if (h_response !== data.response) {
             throw new Error("Unauthorized");
         }
         return res.status(200).sendFile(path.join(import.meta.dirname, "views", "success.html"));
     } catch (error) {
         return res.status(401).set({
-            "WWW-Authenticate": 'Digest realm="http://localhost:8000/", nonce="1234567890", algorithm=SHA-256, qop="auth-int"'
+            "WWW-Authenticate": `Digest realm="${REALM}", nonce="123456789", algorithm=SHA-256, qop="auth"`
         }).json({error: "Unauthorized"})
     }
 })
+// RFC7616 3.5節
 
 app.post("/post", (req, res) => {
     const authHeader = req.headers.authorization;
